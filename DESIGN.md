@@ -33,6 +33,7 @@ Python 3.12 ARM64, Playwright sync API driving installed Chrome, standard librar
 | sources/chats.py | `fetch(context, source, now) -> list[Message]` unread GroupMe, WhatsApp or Telegram chats, for the recap page only |
 | sources/github.py | `fetch(context, limit=6) -> list[Repo]` last pushed repositories, for the recap page only |
 | limits.py | `read(path, now) -> list[Limit]` Claude plan limits from `data\claude-limits.json`, written by the inboxwatch-limits add-on |
+| wallpaper.py | `update(cfg, store)` draws the recap page and sets it as the wallpaper; `restore(data_dir)` puts the earlier one back |
 | front.py | `bring(title) -> bool` puts the Chrome window with that title in front, even from the background |
 | run.py | hourly entry point (integrator) |
 | scripts/*.ps1 | install, sign-in, uninstall |

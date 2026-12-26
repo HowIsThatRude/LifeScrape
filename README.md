@@ -30,6 +30,17 @@ Google calendars, your unread LinkedIn, GroupMe, WhatsApp and Telegram chats, yo
 `config.json`), and
 updates itself while open. The page is served by this laptop to this laptop only; its address is in `data\page.json`.
 
+## Needs action
+At the top of the recap page: deadlines, emails from people waiting for your reply, and meetings whose time needs checking. Press
+**Done** to remove one for good; the email itself is not touched. The list is hidden when it is empty. A reply you send clears that item at the next check, undated items leave
+after 14 days, and deadlines 3 days after they pass. Plain rules choose them, so some will be missed: keep an eye on the inbox too.
+
+## Wallpaper
+With `"wallpaper": true` in `config.json`, each check also draws the recap page as your desktop wallpaper. It shows message previews to anyone who
+can see your desktop; sign-in codes are hidden where they are recognised. Your earlier picture is kept in `data`. To go back, set it to `false` and
+run `.venv\Scripts\python -m inboxwatch.wallpaper --restore` in the `InboxWatch` folder. If you use Windows Spotlight for the desktop, change it to
+Picture in Settings > Personalization > Background, or Windows may replace the recap.
+
 ## What becomes a calendar event
 Only a message that asks you personally to attend, with a date and time the program can find in the message
 itself. Anything less certain is listed on the recap page instead. It never adds guests, sends

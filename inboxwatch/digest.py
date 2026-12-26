@@ -115,6 +115,11 @@ class PageServer(ThreadingHTTPServer):
             with Store(self.cfg.db) as store:
                 store.acknowledge(digest)
 
+    def finish(self, action_id: str) -> None:
+        if action_id.isdecimal():
+            with Store(self.cfg.db) as store:
+                store.finish_action(int(action_id))
+
     def handle_error(self, request, client_address):
         pass    # there is no console to print to
 
@@ -159,6 +164,8 @@ class _Handler(BaseHTTPRequestHandler):
         body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 100)).decode("ascii", "replace")
         if action == "seen":
             self.server.acknowledge(body)
+        elif action == "done":
+            self.server.finish(body)
         elif action in ("check", "sign-in"):
             self.server.begin_check(sign_in=action == "sign-in")
         elif action == "open" and not self.server.stopping:     # refused, the caller takes over

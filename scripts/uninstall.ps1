@@ -41,8 +41,16 @@ function Stop-RecapPage([string]$Target) {
     try { & $python -m inboxwatch.digest --stop } finally { Pop-Location }
 }
 
+function Restore-Wallpaper([string]$Target) {
+    $python = Join-Path $Target '.venv\Scripts\python.exe'
+    if (-not (Test-Path (Join-Path $Target 'data\wallpaper-before.json')) -or -not (Test-Path $python)) { return }
+    Push-Location $Target
+    try { & $python -m inboxwatch.wallpaper --restore } finally { Pop-Location }
+}
+
 $target = Join-Path $HOME 'InboxWatch'
 Stop-RecapPage $target
+Restore-Wallpaper $target
 foreach ($name in 'InboxWatch hourly', 'InboxWatch digest') {
     if (Get-ScheduledTask -TaskName $name -TaskPath '\' -ErrorAction SilentlyContinue) {
         Unregister-ScheduledTask -TaskName $name -TaskPath '\' -Confirm:$false

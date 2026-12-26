@@ -7,7 +7,7 @@ from html import escape
 from urllib.parse import quote
 
 from .limits import Limit
-from .store import Digest, EventNote, Mail, Recap
+from .store import Action, Digest, EventNote, Mail, Recap
 
 APPS = {    # source -> name, address that opens no conversation by itself
     "linkedin": ("LinkedIn", "https://www.linkedin.com/messaging/thread/new/"),
@@ -66,12 +66,19 @@ details{border-top:1px solid var(--line);padding-top:8px;margin-top:4px}
 summary{cursor:pointer}
 .warn{background:var(--warnbg);color:var(--warn);border-color:transparent;flex-direction:row;align-items:center;gap:16px;flex-wrap:wrap}
 .warn ul{flex:1 1 320px} .warn li{border:0;padding:0}
+.act{flex:0 0 auto}
+.act ul{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:0 32px}
+.act li{display:flex;align-items:center;gap:12px;border:0} .act li a{flex:1;min-width:0}
+.act .do{font-weight:600;color:var(--mark)} .act .soon{color:var(--warn)} .act .late{color:var(--full)}
+.act button{padding:4px 12px}
 button{font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink);padding:8px 16px;cursor:pointer;white-space:nowrap}
 button:hover{border-color:var(--soft)} button:disabled{opacity:.6;cursor:default}
 .warn button{margin-right:16px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 @media(min-width:1180px) and (min-height:560px){
-main{height:100vh} .board{flex:1 1 0;min-height:0;align-items:flex-start} .board>*{max-height:100%} .side{min-height:0} .side>section{flex:0 1 auto} .warn{flex:0 0 auto;max-height:30vh;overflow:auto}}
+main{height:100vh} .board{flex:1 1 0;min-height:0;align-items:flex-start} .board>*{max-height:100%} .side{min-height:0} .side>section{flex:0 1 auto} .warn{flex:0 0 auto;max-height:30vh;overflow:auto} .act{max-height:30vh}}
+.picture main{max-width:none;padding:24px 24px 72px 112px}    /* room for desktop icons and the taskbar */
+.picture .scroll{overflow:hidden}
 @media(max-width:1179px){.board{flex-wrap:wrap} .mail{flex:1 1 calc(50% - 8px)} .side,.chats{flex:1 1 calc(50% - 8px)} .side{order:-2} .chats{order:-1}}
 @media(max-width:699px){main{padding:16px} .limits{width:100%;gap:16px} .limit{width:auto;flex:1} .board{flex-direction:column}
 .side,.mail,.chats{flex:none;width:100%}}
@@ -104,6 +111,8 @@ function mark() {
 mark(); setInterval(mark, 30000);
 document.addEventListener('visibilitychange', () => document.hidden || look());
 document.getElementById('seen')?.addEventListener('click', async () => { await post('seen', shown); location.reload(); });
+document.querySelectorAll('[data-done]').forEach(b => b.addEventListener('click', async () => {
+  b.disabled = true; await post('done', b.dataset.done); location.reload(); }));
 for (const [id, action] of [['signin', 'sign-in'], ['check', 'check']])
   document.getElementById(id)?.addEventListener('click', async e => {
     e.target.disabled = true; await post(action); location.reload(); });
@@ -135,7 +144,7 @@ def _item(link: str, who: str, when: str, what: str, why: str = "", new: bool = 
             f'{escape(who)}</span><span class="when">{escape(when)}</span></div>{lines}</a></li>')
 
 
-def _mail_link(mail: Mail, email: str) -> str:
+def _mail_link(mail: Mail | Action, email: str) -> str:
     """Open the thread in the right account, whatever order the accounts are signed in in."""
     thread = re.search(r"#inbox/(\w+)$", mail.url)
     account = f"?authuser={quote(email)}" if email else ""
@@ -237,6 +246,25 @@ def _day(name: str, events, read: datetime | None, now: datetime) -> str:
     return _section(name, "today", name.capitalize(), _at(read, now) if read else "", body)
 
 
+def _todo(action: Action, accounts, now: datetime, picture: bool) -> str:
+    days = (action.due - now.date()).days if action.due else None
+    if action.kind == "due":
+        level = "" if days is None or days > 2 else " late" if days < 0 else " soon"
+        label = ("Due, see the message for when" if days is None else "Due today" if days == 0 else "Due tomorrow" if days == 1
+                 else "Was due yesterday" if days == -1 else f"{'Was due' if days < 0 else 'Due'} {action.due:%a, %b} {action.due.day}")
+    else:
+        level, label = "", {"reply": "Waiting for your reply", "check": "Check this meeting's time"}[action.kind]
+    if action.source in APPS:
+        link, place = APPS[action.source][1], APPS[action.source][0]
+    else:
+        link, place = _mail_link(action, next((a.email for a in accounts if a.name == action.source), "")), action.source.capitalize()
+    what = action.subject or "(no subject)"
+    done = "" if picture else f'<button data-done="{action.id}" aria-label="Done: {escape(what)}">Done</button>'
+    return (f'<li><a href="{escape(link)}" target="_blank" rel="noreferrer"><div class="do{level}">{escape(label)}</div>'
+            f'<div class="what key">{escape(what)}</div><div class="what soft">{escape(_name(action.sender))}, {escape(place)}, '
+            f'{escape(_when(action.received, now))}</div></a>{done}</li>')
+
+
 def _event(note: EventNote) -> str:
     e = note.event
     state = {"created": "Added", "exists": "Already there"}.get(note.status, "Not added: " + note.error)
@@ -247,13 +275,17 @@ def _event(note: EventNote) -> str:
 
 
 def render(accounts, chat_apps, digest: Digest, recap: Recap, now: datetime, *, version: str, shown: str,
-           nonce: str, note: str = "", checking: bool = False, claude: list[Limit] = (), github: bool = False) -> str:
+           nonce: str, note: str = "", checking: bool = False, claude: list[Limit] = (), github: bool = False, picture: bool = False) -> str:
+    """`picture` is for the wallpaper, where nothing can be pressed."""
     warning, off = "", " disabled" if checking else ""
     if digest.problems or note:
         lines = "".join(f"<li>{escape(source)}: {escape(text)}</li>" for source, text in digest.problems)
-        button = f'<button id="signin"{off}>Sign in</button>' if digest.needs_sign_in else ""
+        button = f'<button id="signin"{off}>Sign in</button>' if digest.needs_sign_in and not picture else ""
         warning = (f'<section id="warning" class="warn"><h2>Needs attention</h2>'
                    f'<ul>{f"<li>{escape(note)}</li>" if note else ""}{lines}</ul>{button}</section>')
+    if recap.actions:
+        warning += _section("actions", "act", "Needs action", "",
+                            f'<ul>{"".join(_todo(a, accounts, now, picture) for a in recap.actions)}</ul>')
     side = (_day("today", recap.today, recap.today_at, now)
             + _day("tomorrow", recap.tomorrow, recap.tomorrow_at, now)) if accounts else ""
     if events := digest.failed + digest.added:
@@ -264,14 +296,16 @@ def render(accounts, chat_apps, digest: Digest, recap: Recap, now: datetime, *, 
     if chat_apps:
         board += _chats(chat_apps, recap, now)
     new = sum(m.new for m in recap.mail)
-    counts = ([_plural(len(recap.today), "event")] if recap.today else []) \
+    counts = ([f"{len(recap.actions)} to act on"] if recap.actions else []) + ([_plural(len(recap.today), "event")] if recap.today else []) \
         + ([_plural(sum(c.source in chat_apps for c in recap.chats), "unread chat")] if chat_apps else []) \
         + [_plural(new, "new email")]
     check = f'<button id="check"{off}>{"Checking" if checking else "Check now"}</button>'
     seen = '<button id="seen">Mark all as seen</button>' if not digest.empty else ""
+    actions = f'<p class="soft">Updated {_clock(now)}</p>' if picture else f'<div class="actions">{check}{seen}</div>'
+    script = "" if picture else f'<script nonce="{nonce}">{_SCRIPT}</script>'
     return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{TITLE}</title>'
             f'<meta name="viewport" content="width=device-width,initial-scale=1"><link rel="icon" href="data:,">'
-            f'<style nonce="{nonce}">{_STYLE}</style></head><body data-version="{version}" data-shown="{shown}"><main>'
+            f'<style nonce="{nonce}">{_STYLE}</style></head><body{' class="picture"' if picture else ""} data-version="{version}" data-shown="{shown}"><main>'
             f'<header><div><h1>{now:%A, %B} {now.day}</h1><p class="soft">{escape(", ".join(counts))}</p></div>'
-            f'{_limits(claude, now)}<div class="actions">{check}{seen}</div></header>{warning}<div class="board">{board}</div></main>'
-            f'<script nonce="{nonce}">{_SCRIPT}</script></body></html>')
+            f'{_limits(claude, now)}{actions}</header>{warning}<div class="board">{board}</div></main>'
+            f'{script}</body></html>')

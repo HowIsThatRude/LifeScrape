@@ -12,7 +12,7 @@ from contextlib import contextmanager
 from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
-from . import browser, config, gcal, triage
+from . import browser, config, gcal, triage, wallpaper
 from .llm import LocalModel
 from .models import ModelUnavailable, NeedsSignIn, SourceError, Triage
 from .sources import chats, github, gmail, linkedin
@@ -182,7 +182,7 @@ def run(cfg, everything=False):
     now, deadline = datetime.now(), time.monotonic() + TIME_BUDGET
     with Store(cfg.db) as store:
         store.forget_other_problems([a.name for a in cfg.accounts] + list(cfg.chat_apps) + ["github"] * cfg.github
-                                    + [f"{a.name} calendar" for a in cfg.accounts] + ["local model", "calendar"])
+                                    + [f"{a.name} calendar" for a in cfg.accounts] + ["local model", "calendar"] + ["wallpaper"] * cfg.wallpaper)
         steps(cfg, store, now, deadline, everything)
         store.tidy()
 
@@ -197,7 +197,9 @@ def steps(cfg, store, now, deadline, everything=False):
     fetch_all(cfg, store, now, everything)
     guarded(store, "local model", lambda: classify(cfg, store, now, deadline))
     guarded(store, "calendar", calendar)
-    read_calendars(cfg, store, now)     # last, so it includes events that were just added
+    read_calendars(cfg, store, now)     # after adding events, so it includes them
+    if cfg.wallpaper:
+        guarded(store, "wallpaper", lambda: wallpaper.update(cfg, store))
 
 
 def main(argv=None):

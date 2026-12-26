@@ -12,6 +12,7 @@ from pathlib import Path
 from .models import CalendarEvent, DayEvent, Message, Repo, Triage
 
 MAX_ATTEMPTS = 2   # saves that could not be confirmed; more tries could add more copies
+KEEP_UNDATED, KEEP_OVERDUE = timedelta(14), timedelta(3)     # how long something to do stays on the page
 EVENT_STATUSES = {"pending", "created", "exists", "failed"}
 
 # "seen" columns hold the state that was acknowledged, so a later change of state shows up again.
@@ -39,6 +40,9 @@ DROP TABLE IF EXISTS unread;
 CREATE TABLE IF NOT EXISTS unread_chats (
     source TEXT NOT NULL, place INTEGER NOT NULL, sender TEXT NOT NULL, preview TEXT NOT NULL,
     received TEXT NOT NULL, date_known INTEGER NOT NULL, PRIMARY KEY (source, place));
+CREATE TABLE IF NOT EXISTS actions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, source TEXT NOT NULL, message TEXT NOT NULL, kind TEXT NOT NULL,
+    due TEXT, done INTEGER NOT NULL DEFAULT 0, UNIQUE (source, message));
 CREATE TABLE IF NOT EXISTS repos (name TEXT NOT NULL, pushed TEXT NOT NULL, private INTEGER NOT NULL, url TEXT NOT NULL);
 """
 
@@ -102,6 +106,18 @@ class Chat:
 
 
 @dataclass(frozen=True)
+class Action:
+    id: int
+    kind: str               # due | reply | check
+    due: date | None
+    source: str
+    sender: str
+    subject: str
+    received: datetime
+    url: str
+
+
+@dataclass(frozen=True)
 class Recap:
     mail: list[Mail]
     chats: list[Chat]                   # unread at the last check
@@ -111,6 +127,7 @@ class Recap:
     repos: list[Repo] = field(default_factory=list)     # last pushed first
     tomorrow: list[DayEvent] | None = None  # the same two for the day after
     tomorrow_at: datetime | None = None
+    actions: list[Action] = field(default_factory=list)     # soonest due first, then the newest
 
 
 _FILLER = {"a", "an", "the", "with", "and", "for", "of", "re", "fw", "fwd", "invitation", "invite",
@@ -206,6 +223,15 @@ class Store:
                 raise KeyError(f"unknown message {message.source}/{message.id}")
             if triage.must_attend:
                 self._queue_event(message, triage)
+            self._add_action(message, triage)
+
+    def _add_action(self, message: Message, triage: Triage) -> None:
+        if triage.action:
+            self._db.execute("INSERT OR IGNORE INTO actions (source, message, kind, due) VALUES (?,?,?,?)",
+                             (message.source, message.id, triage.action, triage.due and triage.due.isoformat()))
+
+    def finish_action(self, action_id: int) -> None:
+        self._db.execute("UPDATE actions SET done = 1 WHERE id = ?", (action_id,))
 
     def _queue_event(self, message: Message, triage: Triage) -> None:
         if triage.start is None:
@@ -340,6 +366,7 @@ class Store:
             fetches = db.execute("SELECT * FROM fetches").fetchall()
             repos = db.execute("SELECT * FROM repos ORDER BY pushed DESC").fetchall()
             days = [self._agenda(db, day) for day in (today, today + timedelta(1))]
+            actions = self._actions(db, today)
         return Recap(
             [Mail(r["source"], r["sender"], r["subject"], r["summary"], r["category"], bool(r["important"]),
                   datetime.fromisoformat(r["received"]), r["url"], r["seen"] != r["state"]) for r in mail],
@@ -348,7 +375,22 @@ class Store:
             {r["source"]: datetime.fromisoformat(r["at"]) for r in fetches},
             *days[0],
             [Repo(r["name"], datetime.fromisoformat(r["pushed"]), bool(r["private"]), r["url"]) for r in repos],
-            *days[1])
+            *days[1], actions)
+
+    @staticmethod
+    def _actions(db, today: date) -> list[Action]:
+        """What is still open. A newer message in the same thread, such as the owner's own reply, settles the older
+        one, but a deadline stays unless the newer message has something to do too. Old ones drop off by themselves."""
+        rows = db.execute("""
+            SELECT a.id AS action, a.kind, a.due, m.* FROM actions a JOIN messages m ON m.source = a.source AND m.id = a.message
+            WHERE NOT a.done AND CASE WHEN a.due IS NULL THEN m.received >= ? ELSE a.due >= ? END
+              AND NOT EXISTS (SELECT 1 FROM messages n WHERE n.source = m.source AND n.url = m.url AND instr(m.url, '#')
+                AND n.received > m.received AND (a.kind <> 'due' OR EXISTS
+                  (SELECT 1 FROM actions b WHERE b.source = n.source AND b.message = n.id)))
+            ORDER BY a.due IS NULL, a.due, m.received DESC""",
+                          ((today - KEEP_UNDATED).isoformat(), (today - KEEP_OVERDUE).isoformat())).fetchall()
+        return [Action(r["action"], r["kind"], date.fromisoformat(r["due"]) if r["due"] else None, r["source"], r["sender"],
+                       r["subject"], datetime.fromisoformat(r["received"]), r["url"]) for r in rows]
 
     @staticmethod
     def _agenda(db, day: date) -> tuple[list[DayEvent] | None, datetime | None]:

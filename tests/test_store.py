@@ -237,3 +237,30 @@ def test_an_unseen_warning_keeps_the_earlier_date(tmp_path):
         store.record_problem("personal, older mail", "since Dec 15", until_seen=True)
         store.record_problem("personal, older mail", "since Dec 23", until_seen=True)
         assert store.missed().problems == [("personal, older mail", "since Dec 15")]
+
+
+def test_actions(store):
+    today = datetime(2026, 12, 25, 12)
+
+    def add(id, at, thread, action="", due=None):
+        m = Message("school", id, "Kim <k@x.edu>", f"Mail {id}", "b", at, f"https://mail.google.com/mail/u/0/#inbox/{thread}")
+        store.add_messages([m])
+        store.save_triage(m, tri(must_attend=False, action=action, due=due))
+
+    def shown():
+        return [a.subject[5:] for a in store.recap(today, today.date()).actions]
+    day = timedelta(1)
+    add("reply", today - day, "t1", "reply")
+    add("undated", today - 2 * day, "t2", "due")
+    add("later", today - day, "t3", "due", today.date() + 5 * day)
+    add("soon", today - 30 * day, "t4", "due", today.date())
+    add("late", today - 9 * day, "t5", "due", today.date() - 3 * day)
+    add("too late", today - 9 * day, "t6", "due", today.date() - 4 * day)
+    add("too old", today - 20 * day, "t7", "reply")
+    add("nothing", today, "t8")
+    assert shown() == ["late", "soon", "later", "reply", "undated"]
+    add("my answer", today, "t1")
+    add("chatter", today, "t3")         # a deadline still stands
+    assert shown() == ["late", "soon", "later", "undated"]
+    store.finish_action(store.recap(today, today.date()).actions[0].id)
+    assert shown() == ["soon", "later", "undated"]

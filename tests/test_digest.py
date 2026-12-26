@@ -398,3 +398,19 @@ def test_install_copies_and_builds_tasks(tmp_path):
 def test_power_settings_are_saved_changed_and_restored(tmp_path):
     _, lines = powershell(tmp_path, POWER_CHECK)
     assert lines == ["0,0 1,1", "1,2 2,0", "backups left: 0", "caught", "backups left: 1"]
+
+
+def test_needs_action(store, server):
+    now = datetime.now()
+    assert 'id="actions"' not in call(server)[1]
+    add(store, "a1", subject="Tuition <b>", action="due", due=now.date() + timedelta(1))
+    add(store, "a2", subject="Poster", action="reply")
+    page = call(server)[1]
+    html = part(page, "actions")
+    assert html.index("Due tomorrow") < html.index("Tuition &lt;b&gt;") < html.index("Waiting for your reply") and "2 to act on" in page
+    assert "authuser=me%40x.edu#all/a1" in html or "#all/a1" in html or "inbox" in html
+    first = re.search(r'data-done="(\d+)"', html)[1]
+    assert call(server, "POST", "done", first)[0] == 204 and call(server, "POST", "done", "1 OR 1=1")[0] == 204
+    html = part(call(server)[1], "actions")
+    assert "Tuition" not in html and "Poster" in html
+    assert call(server, "POST", path="/wrong/done", body="2")[0] == 404

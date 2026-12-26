@@ -11,6 +11,7 @@
   "whatsapp": false,
   "telegram": false,
   "github": false,
+  "wallpaper": false,
   "chats_chrome_profile": "Profile 1",
   "check_every_hours": {"linkedin": 3, "whatsapp": 3},
   "model": "qwen2.5-coder-7b",

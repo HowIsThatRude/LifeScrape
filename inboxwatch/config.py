@@ -30,6 +30,7 @@ class Config:
     chats: tuple[str, ...] = ()     # which of "groupme", "whatsapp" and "telegram" to read
     chats_profile: str = ""     # the Chrome profile folder that is signed in to them, and to GitHub
     github: bool = False
+    wallpaper: bool = False     # draw the recap on the desktop after each check
     every_hours: dict[str, float] = field(default_factory=dict)     # app -> hours between checks; others are hourly
 
     @property
@@ -74,5 +75,6 @@ def load(path: Path | None = None) -> Config:
         chats=tuple(app for app in ("groupme", "whatsapp", "telegram") if raw.get(app, False)),
         chats_profile=raw.get("chats_chrome_profile", ""),
         github=bool(raw.get("github", False)),
+        wallpaper=bool(raw.get("wallpaper", False)),
         every_hours={app: float(hours) for app, hours in raw.get("check_every_hours", {}).items()},
     )

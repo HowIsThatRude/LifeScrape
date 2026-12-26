@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,8 @@ class Triage:
     start: datetime | None = None   # local time, naive
     end: datetime | None = None
     location: str = ""
+    action: str = ""         # what the owner has to do: due | reply | check (a meeting's time) | "" for nothing
+    due: date | None = None  # only for "due", and only when the message states it
 
 
 @dataclass(frozen=True)

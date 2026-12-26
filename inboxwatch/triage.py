@@ -85,16 +85,18 @@ def triage(model, message: Message, user_names, now: datetime) -> Triage:
 
     personal = _true(raw.get("directed_at_user")) and category not in ("newsletter", "promo")
     asked = _true(raw.get("asked_to_attend"))
+    action, due = find_action(message, own_text if not old_subject else newest, category, personal)
     if not personal or not (asked or category == "meeting"):
-        return Triage(category, _true(raw.get("important")), False, summary, title, location=location)
+        return Triage(category, _true(raw.get("important")), False, summary, title, location=location, action=action, due=due)
 
     start, end, problem = _check_time(raw, starts, refused, now)
+    check = "" if problem == STARTED or _own(message) else "check"
     if not message.date_known:
         problem = "the date it was sent is unknown"
     if _is_cancelled(own_text):
-        note = "Looks cancelled or postponed"
+        note, action, due = "Looks cancelled or postponed", "", None
     elif INJECTION.search(own_text) or MASS.search(own_text):
-        note = "Not added, it may not be a personal invitation"
+        note, check = "Not added, it may not be a personal invitation", ""
     elif not asked:
         note = "Not added, please check the time and whether you need to attend"
     elif several_offered:
@@ -102,8 +104,11 @@ def triage(model, message: Message, user_names, now: datetime) -> Triage:
     elif problem:
         note = f"Not added, the time needs checking ({problem})"
     else:
-        return Triage(category, True, True, summary, title, start, end, location)
-    return Triage(category, True, False, _clip(f"{note}: {summary}", 300), title, location=location)
+        # It goes on the calendar, so only a separate deadline is left to act on.
+        return Triage(category, True, True, summary, title, start, end, location, action if due else "", due)
+    if note != "Looks cancelled or postponed":
+        action = action or check
+    return Triage(category, True, False, _clip(f"{note}: {summary}", 300), title, location=location, action=action, due=due)
 
 
 def _check_time(raw, starts, refused, now):
@@ -121,7 +126,7 @@ def _check_time(raw, starts, refused, now):
     if start not in starts:
         return None, None, "the message does not clearly state it"
     if start <= now:
-        return None, None, "it has already started or passed"
+        return None, None, STARTED
     if start - now > MAX_AHEAD:
         return None, None, "it is more than a year away"
     try:
@@ -131,6 +136,65 @@ def _check_time(raw, starts, refused, now):
     if end not in starts[start] or not timedelta(0) < end - start <= MAX_LENGTH:
         end = start + DEFAULT_LENGTH   # no end, or one the message does not state
     return start, end, ""
+
+
+STARTED = "it has already started or passed"
+
+# ---- What the owner has to do ----
+# Plain rules, because the model cannot be relied on for this. They are shown to the owner, never acted on.
+
+DUE = re.compile(r"\b(?:due(?! to\b)|deadline|no later than|expires?|closes?)\b[^.\n]{0,60}$", re.I)
+DUE_AFTER = re.compile(r"\W{0,3}\s*(?:is|was)?\s*(?:the |your |our )?(?:\w+ )?(?:deadline|due date)\b", re.I)
+REQUEST = re.compile(r"\b(?:please|submit|complete|register|reply|respond|rsvp|send|pay|sign|return|apply|renew|confirm"
+                     r"|need|needs|must|have to|required|let me know)\b", re.I)
+ASKS = re.compile(r"\?(?=\s|$|[\"')\]])|\b(?:let me know|please (?:reply|respond|confirm|send|advise|share|let)|get back to me"
+                  r"|rsvp|(?:could|can|would|will) you (?:please )?\w+"
+                  r"|(?:looking forward to|awaiting) (?:your (?:reply|response)|hearing))\b", re.I)
+AUTOMATED = re.compile(r"no-?_?reply|do-?_?not-?_?reply|notif|mailer|digest|newsletter|bounce|alerts?\b[^@]*@|updates?\b[^@]*@"
+                       r"|marketing|onboarding", re.I)
+
+
+def _own(message: Message) -> bool:
+    """Gmail names the owner "me" when they wrote the newest message."""
+    return bool(re.match(r"me\s*<", message.sender, re.I))
+
+
+def find_action(message: Message, text: str, category: str, personal: bool) -> tuple[str, date | None]:
+    """("due", date or None), ("reply", None) or ("", None) for the sender's own words."""
+    if _own(message) or category in ("promo", "newsletter") or INJECTION.search(text):
+        return "", None
+    text = re.sub(r"^To: [^\n]*$", "", text, flags=re.M)
+    if category == "deadline" or not MASS.search(text):
+        stated, past = _due_dates(text, message)
+        if stated:
+            return "due", min(stated)
+        if category == "deadline" and not past:
+            return "due", None
+    if personal and not MASS.search(text) and not AUTOMATED.search(message.sender) and ASKS.search(re.sub(r"https?://\S+", "", text)):
+        return "reply", None
+    return "", None
+
+
+def _due_dates(text: str, message: Message) -> tuple[set[date], bool]:
+    """Dates that something is due, from the day of the message on; and whether an earlier one was stated."""
+    breaks, days = [m.span() for m in SENTENCE_END.finditer(text)], set()
+    if not message.date_known:
+        return days, False
+    for match in DATE.finditer(text):
+        begin, end = match.span()
+        sentence_start = max((b[1] for b in breaks if b[1] <= begin), default=0)
+        before = text[sentence_start:begin]
+        if match["link"] or not (DUE.search(before) or DUE_AFTER.match(text, end)
+                                 or UNTIL.search(before) and REQUEST.search(_around(text, begin, end, breaks))):
+            continue
+        day = _resolve(match, message.received)
+        if match["day"] and day == message.received.date():
+            day = None      # "Friday" written on a Friday: today or in a week?
+        if day:
+            days.add(day)
+    today = message.received.date()
+    coming = {day for day in days if today <= day <= today + MAX_AHEAD}
+    return coming, bool(days - coming)
 
 
 def _is_cancelled(text) -> bool:
@@ -208,6 +272,8 @@ TIME = re.compile(rf"(?:(\bat|@)\s*)?(?<![\d:/.$+-])(?:{_CLOCK}(?:\s*(?:-|â€“|â€
 
 # Words directly before a date or time that make it something other than the start of a meeting.
 _BY = r"(?<!come )(?<!stop )(?<!drop )(?<!swing )(?<!pop )by"     # "stop by Thursday" is a visit, not a deadline
+# "by Friday", "before 5 pm on Friday"
+UNTIL = re.compile(rf"\b(?:{_BY}|before|until)\s+(?:(?:on|the|this|end of(?: day)?|midnight|noon|\d[\d:]*(?:\s?[ap]\.?m\.?)?)[\s,]+)*$", re.I)
 BEFORE = re.compile(rf"\b(?:{_BY}|before|after|until|till?|since|from|of|than|except|not|last|past|previous|following|prior to"
                     r"|every|each|any|alternate|other|due|deadline|expires|ends?|ending|closes?|instead of|between|skip"
                     r"|first|second|third|fourth|fifth)[\s:,]+"

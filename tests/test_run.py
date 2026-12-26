@@ -342,3 +342,13 @@ def test_some_apps_are_read_every_three_hours(world, works):
         opened.clear()
         runner.fetch_all(cfg, store, start + timedelta(hours=7), everything=True)   # after a sign-in
         assert opened == ["linkedin", "groupme", "whatsapp"]
+
+
+def test_wallpaper_only_when_turned_on(world):
+    cfg, _, patch = world
+    drawn = []
+    patch.setattr(runner.wallpaper, "update", lambda cfg, store: drawn.append(1))
+    runner.run(cfg)
+    assert not drawn
+    runner.run(replace(cfg, wallpaper=True))
+    assert drawn
