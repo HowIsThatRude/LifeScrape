@@ -1,0 +1,39 @@
+<!DOCTYPE html><!-- Invented stand-in for the event page. MODE is ok, guest, dialog, wrongtime or stuck. -->
+<title>Google Calendar - Event details</title>
+<input aria-label="Title"><input aria-label="Start date"><input aria-label="Start time">
+<input aria-label="End time"><input aria-label="End date"><input aria-label="Location">
+<div aria-label="Description" contenteditable></div>
+<div id="guests"></div>
+<button aria-label="Save">Save</button>
+<div role="dialog" hidden>Would you like to send invitation emails to guests?
+  <button onclick="fetch('/test/sent')">Send</button><button>Back to editing</button></div>
+<script>
+  const mode = 'MODE', query = new URLSearchParams(location.search);
+  const field = name => document.querySelector(`[aria-label="${name}"]`);
+  const [from, to] = query.get('dates').split('/').map(s =>
+    new Date(+s.slice(0, 4), s.slice(4, 6) - 1, +s.slice(6, 8), +s.slice(9, 11), +s.slice(11, 13)));
+  const day = d => d.toLocaleDateString('en-US', {month: 'short', day: 'numeric', year: 'numeric'});
+  const clock = d => d.toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit'}).replace(/\s/, '').toLowerCase();
+  if (mode === 'wrongtime') from.setHours(from.getHours() + 1);
+  setTimeout(() => {
+    field('Title').value = query.get('text');
+    field('Start date').value = day(from); field('Start time').value = clock(from);
+    field('End date').value = day(to); field('End time').value = clock(to);
+    field('Location').value = query.get('location');
+    field('Description').textContent = query.get('details');
+  }, 100);
+  if (mode === 'guest') document.getElementById('guests').innerHTML = '<div role="treeitem" data-email="a@example.com">a</div>';
+  field('Save').onclick = async () => {
+    if (mode === 'dialog') { document.querySelector('[role=dialog]').hidden = false; return; }
+    if (mode === 'stuck') return;
+    const body = JSON.stringify({
+      title: field('Title').value, start: clock(from), end: clock(to),
+      location: field('Location').value, details: field('Description').textContent});
+    // Like the real page: the form closes first, and the event is lost if the page is left before it is saved.
+    history.pushState(0, '', location.pathname.replace('/eventedit', ''));
+    document.body.innerHTML = '<div aria-live="polite">Saving...</div>';
+    await new Promise(done => setTimeout(done, 500));
+    await fetch('/test/save', {method: 'POST', body});
+    document.body.firstChild.textContent = 'Event saved';
+  };
+</script>

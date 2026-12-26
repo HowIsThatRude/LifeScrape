@@ -1,0 +1,19 @@
+{
+  "your_names": ["Your first name"],
+  "gmail_accounts": [
+    {"name": "personal", "email": "you@example.com", "chrome_profile": "Profile 1"},
+    {"name": "school", "email": "you@school.example", "chrome_profile": "Profile 2"}
+  ],
+  "calendar_account": "personal",
+  "linkedin_screenshots": false,
+  "linkedin_chrome_profile": "Profile 1",
+  "groupme": false,
+  "whatsapp": false,
+  "telegram": false,
+  "github": false,
+  "chats_chrome_profile": "Profile 1",
+  "check_every_hours": {"linkedin": 3, "whatsapp": 3},
+  "model": "qwen2.5-coder-7b",
+  "restart_model_after_crash": true,
+  "first_run_days": 2
+}

@@ -1,0 +1,1 @@
+{ "name": "inboxwatch-limits", "version": "0.1.0", "description": "Saves your Claude plan limits to a file so the InboxWatch recap page can show them" }
